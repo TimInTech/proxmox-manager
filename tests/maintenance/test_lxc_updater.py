@@ -4,7 +4,7 @@
 Nothing here touches a real Proxmox host: `pct` and `whiptail` are shell stubs
 placed first on a restricted PATH (/usr/sbin is NOT on it), container IDs are
 simulated and `pct exec` only logs. The updater under test is the fixture
-tests/maintenance/fixtures/update-lxcs.sh (MIT, community-scripts/ProxmoxVE); a test
+tests/maintenance/fixtures/update-lxcs.upstream (MIT, community-scripts/ProxmoxVE); a test
 ties it to the pin in pman_maintenance.community so a re-pin forces a fresh review.
 """
 import importlib.util
@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SCRIPT = HERE / 'fixtures' / 'update-lxcs.sh'
+SCRIPT = HERE / 'fixtures' / 'update-lxcs.upstream'
 sys.path.insert(0, str(HERE.parents[1] / 'maintenance'))
 from pman_maintenance import community  # noqa: E402
 

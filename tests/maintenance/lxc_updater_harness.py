@@ -1,7 +1,7 @@
 """Fail-closed dry-run harness for the pinned community-scripts LXC updater.
 
 Test helper (not shipped). It can also be pointed at a real host with
-`python3 tests/maintenance/lxc_updater_harness.py FIXTURE --real-pct /usr/sbin/pct`;
+`python3 tests/maintenance/lxc_updater_harness.py tests/maintenance/fixtures/update-lxcs.upstream --real-pct /usr/sbin/pct`;
 that run only forwards list/status/config and refuses everything else.
 
 Replaces the PTY/keystroke approach of /root/updater-dryrun.py. There is no
