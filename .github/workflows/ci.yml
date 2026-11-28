@@ -65,7 +65,8 @@ jobs:
 
   maintenance:
     name: Maintenance Python ${{ matrix.python }}
-    runs-on: ubuntu-latest
+    # ubuntu-latest is 26.04 and has no Python 3.9 build for setup-python; 24.04 does.
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         python: ['3.9', '3.13']
