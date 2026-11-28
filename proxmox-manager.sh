@@ -38,7 +38,10 @@ HEALTH_MEM_WARN="${HEALTH_MEM_WARN:-90}"
 HEALTH_MEM_CRIT="${HEALTH_MEM_CRIT:-95}"
 HEALTH_DISK_WARN="${HEALTH_DISK_WARN:-85}"
 HEALTH_DISK_CRIT="${HEALTH_DISK_CRIT:-95}"
-HEALTH_CPU_RUNS="${HEALTH_CPU_RUNS:-3}"    # consecutive --check runs before a CPU alert
+HEALTH_CPU_RUNS="${HEALTH_CPU_RUNS:-3}" # consecutive --check runs before a CPU alert
+# 1 = also alert on a VM's host-side memory (QEMU RSS) when the guest reports no memory
+# data (balloon off and no guest agent); default 0: such a value is not memory pressure.
+HEALTH_MEM_HOST_ALERT="${HEALTH_MEM_HOST_ALERT:-0}"
 HEALTH_IGNORE_IDS="${HEALTH_IGNORE_IDS:-}" # VMIDs excluded from health checks (comma/space separated)
 HEALTH_STATE_DIR="${HEALTH_STATE_DIR:-/var/lib/pman}"
 NTFY_URL="${NTFY_URL:-}"                 # e.g. https://ntfy.sh/my-topic (opt-in)
@@ -54,12 +57,13 @@ _CONFIG_INLINE_TOKEN=0 # set when a config file contains an inline NTFY_TOKEN
 MSG_TITLE=''           # notification message composed by _compose_message
 MSG_BODY=''
 MSG_PRIORITY=''
-HEALTH_NODE=''          # local node name (set by _health_load)
-HEALTH_ERR=''           # reason for the last _health_load/_health_load_tasks failure
-HEALTH_ROWS=()          # parsed guest rows (see _health_parse_resources)
-declare -A _HV_LEVEL=() # per-guest max health level (see _health_evaluate)
-declare -A _HV_FIND=()  # per-guest findings (see _health_evaluate)
-HEALTH_TASKS=()         # parsed task rows (see _health_parse_tasks)
+HEALTH_NODE=''               # local node name (set by _health_load)
+HEALTH_ERR=''                # reason for the last _health_load/_health_load_tasks failure
+HEALTH_ROWS=()               # parsed guest rows (see _health_parse_resources)
+declare -A HEALTH_MEMNOTE=() # VMID -> host-side mem% of a VM without guest memory data
+declare -A _HV_LEVEL=()      # per-guest max health level (see _health_evaluate)
+declare -A _HV_FIND=()       # per-guest findings (see _health_evaluate)
+HEALTH_TASKS=()              # parsed task rows (see _health_parse_tasks)
 HEALTH_STATE_HEADER='# pman-health-state v1'
 PVE_ETC_DIR='/etc/pve'                                             # guest configs for the onboot lookup (overridden only by tests)
 _CHECK_TMP=''                                                      # temp state file removed by the --check EXIT trap
@@ -256,7 +260,7 @@ _load_config_file() {
     STOP_TIMEOUT | LOG_FILE | PROXMOX_MANAGER_SPICE_ADDR | \
       HEALTH_CPU_WARN | HEALTH_CPU_CRIT | HEALTH_MEM_WARN | HEALTH_MEM_CRIT | \
       HEALTH_DISK_WARN | HEALTH_DISK_CRIT | HEALTH_CPU_RUNS | HEALTH_IGNORE_IDS | \
-      HEALTH_STATE_DIR | NTFY_URL | NTFY_TOKEN_FILE | HEALTH_MAIL_TO | HEALTH_MAIL_FROM)
+      HEALTH_MEM_HOST_ALERT | HEALTH_STATE_DIR | NTFY_URL | NTFY_TOKEN_FILE | HEALTH_MAIL_TO | HEALTH_MAIL_FROM)
       printf -v "$key" '%s' "$value"
       ;;
     NTFY_TOKEN)
@@ -367,6 +371,10 @@ _validate_health_config() {
       printf -v "$key" '%d' "$((10#$val))"
     fi
   done
+  if [[ ! "$HEALTH_MEM_HOST_ALERT" =~ ^[01]$ ]]; then
+    err "HEALTH_MEM_HOST_ALERT must be 0 or 1 (got '$HEALTH_MEM_HOST_ALERT')."
+    rc=1
+  fi
   if ((rc == 0)); then
     for metric in CPU MEM DISK; do
       key="HEALTH_${metric}_WARN"
@@ -1286,11 +1294,12 @@ _health_ignored() {
 
 # _health_fetch resources|tasks [NODE] — raw pvesh JSON on stdout (30 s timeout).
 _health_fetch() {
-  local kind="$1" node="${2:-}"
+  local kind="$1" node="${2:-}" # qemustatus takes the VMID as $3
   have pvesh || return 1
   case "$kind" in
   resources) timeout 30 pvesh get /cluster/resources --type vm --output-format json 2>/dev/null 9>&- ;;
   tasks) timeout 30 pvesh get "/nodes/${node}/tasks" --source all --limit 200 --output-format json 2>/dev/null 9>&- ;;
+  qemustatus) timeout 15 pvesh get "/nodes/${node}/qemu/${3:?}/status/current" --output-format json 2>/dev/null 9>&- ;;
   *) return 1 ;;
   esac
 }
@@ -1398,11 +1407,63 @@ for row in rows:
 ' 9>&-
 }
 
+# _health_mem_source — read a VM's status/current JSON on stdin and print "guest" when the
+# guest reports its own memory (balloon statistics or free memory), "host" when the value
+# is only the QEMU process size (no balloon info, no guest agent data), "unknown" when the
+# JSON is unusable. Only "host" may suppress a memory alert; "unknown" never does.
+_health_mem_source() {
+  python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.buffer.read())
+    if isinstance(d, dict) and isinstance(d.get("data"), dict):
+        d = d["data"]
+    if not isinstance(d, dict):
+        raise ValueError
+except Exception:
+    print("unknown")
+    sys.exit(0)
+bi = d.get("ballooninfo")
+fm = d.get("freemem")
+if (isinstance(bi, dict) and bi) or isinstance(fm, (int, float)):
+    print("guest")
+else:
+    print("host")
+' 9>&-
+}
+
+# _health_apply_mem_source — a running VM's /cluster/resources "mem" is the guest-reported
+# value only when the guest provides memory data. Without it (balloon off, guest agent not
+# running) it is the host-side QEMU RSS, which sits near 100% for a healthy VM. For such a
+# VM that is above the alert threshold: set the row's mem to "-" (n/a), remember the
+# host-side percentage in HEALTH_MEMNOTE and do not alert. A failed or unreadable status
+# query keeps the original value, so a real memory problem is never hidden by a lookup error.
+_health_apply_mem_source() {
+  local i row id ty st nm cpu mem disk up thr src
+  [[ "$HEALTH_MEM_HOST_ALERT" == "1" ]] && return 0
+  thr="$HEALTH_MEM_WARN"
+  ((thr == 0 || (HEALTH_MEM_CRIT > 0 && HEALTH_MEM_CRIT < thr))) && thr="$HEALTH_MEM_CRIT"
+  ((thr > 0)) || return 0
+  for i in "${!HEALTH_ROWS[@]}"; do
+    row="${HEALTH_ROWS[$i]}"
+    IFS=$'\t' read -r id ty st nm cpu mem disk up <<<"$row"
+    [[ "$ty" == "VM" && "$st" == "running" && "$mem" =~ ^[0-9]+$ ]] || continue
+    ((10#$mem >= thr)) || continue
+    _health_ignored "$id" && continue
+    src="$(_health_fetch qemustatus "$HEALTH_NODE" "$id" | _health_mem_source)" || src=unknown
+    if [[ "$src" == "host" ]]; then
+      HEALTH_MEMNOTE["$id"]="$mem"
+      HEALTH_ROWS[i]="$(printf '%s\t%s\t%s\t%s\t%s\t-\t%s\t%s' "$id" "$ty" "$st" "$nm" "$cpu" "$disk" "$up")"
+    fi
+  done
+}
+
 # _health_load — fetch and parse the local guests into HEALTH_ROWS (sets HEALTH_NODE).
 # On failure returns 1 with a reason in HEALTH_ERR; prints nothing.
 _health_load() {
   local raw parsed
   HEALTH_ROWS=()
+  HEALTH_MEMNOTE=()
   HEALTH_ERR=''
   if ! have python3; then
     HEALTH_ERR="python3 is required for health checks."
@@ -1426,6 +1487,7 @@ _health_load() {
   fi
   if [[ -n "$parsed" ]]; then
     mapfile -t HEALTH_ROWS <<<"$parsed"
+    _health_apply_mem_source
   fi
   return 0
 }
@@ -1488,8 +1550,12 @@ _health_checks() {
     fi
     printf '%s\t%s\tcpu\t%s\t%s\t%s\n' "$id" "$ty" \
       "$(_level_for "$cpu" "$HEALTH_CPU_WARN" "$HEALTH_CPU_CRIT")" "$cpu" "$nm"
-    printf '%s\t%s\tmem\t%s\t%s\t%s\n' "$id" "$ty" \
-      "$(_level_for "$mem" "$HEALTH_MEM_WARN" "$HEALTH_MEM_CRIT")" "$mem" "$nm"
+    if [[ -n "${HEALTH_MEMNOTE[$id]:-}" ]]; then
+      printf '%s\t%s\tmem\t-\tno-guest-data\t%s\n' "$id" "$ty" "$nm"
+    else
+      printf '%s\t%s\tmem\t%s\t%s\t%s\n' "$id" "$ty" \
+        "$(_level_for "$mem" "$HEALTH_MEM_WARN" "$HEALTH_MEM_CRIT")" "$mem" "$nm"
+    fi
     printf '%s\t%s\tdisk\t%s\t%s\t%s\n' "$id" "$ty" \
       "$(_level_for "$disk" "$HEALTH_DISK_WARN" "$HEALTH_DISK_CRIT")" "$disk" "$nm"
     lvl=0
@@ -1541,6 +1607,12 @@ _health_finding() {
   else
     printf '%s above %s%% (no current value)' "$label" "$thr"
   fi
+}
+
+# _health_memnote_text HOST_PCT — explain a memory value that is n/a because the VM reports
+# no guest memory data.
+_health_memnote_text() {
+  printf 'MEM n/a, no guest memory data (balloon off, guest agent not running); host-side %s%% is not memory pressure, not alerted' "$1"
 }
 
 # _pct_text VALUE — "12%" or "n/a".
@@ -1622,7 +1694,7 @@ print_health_table() {
   fi
   _health_evaluate
 
-  local -a rows=() findings=()
+  local -a rows=() findings=() notes=()
   local row id ty st nm cpu mem disk up
   for row in "${HEALTH_ROWS[@]}"; do
     IFS=$'\t' read -r id ty st nm cpu mem disk up <<<"$row"
@@ -1702,6 +1774,9 @@ print_health_table() {
       1) n_warn=$((n_warn + 1)) ;;
       *) n_ok=$((n_ok + 1)) ;;
       esac
+      if [[ -n "${HEALTH_MEMNOTE[$id]:-}" ]]; then
+        notes+=("${ty} ${id} (${nm}): $(_health_memnote_text "${HEALTH_MEMNOTE[$id]}")")
+      fi
       IFS=$'\t' read -r -a items <<<"${_HV_FIND[$id]:-}"
       for item in "${items[@]}"; do
         IFS='|' read -r f_lvl f_chk f_val <<<"$item"
@@ -1748,6 +1823,13 @@ print_health_table() {
       done
       _draw_line_mid $W
     fi
+    if ((${#notes[@]} > 0)); then
+      _box_content "${CYAN}" "${LINE_V}" $W "  ${BOLD}Notes:${NC}"
+      for f in "${notes[@]}"; do
+        _box_content "${CYAN}" "${LINE_V}" $W "  $(_truncate "$f" $((W - 6)))"
+      done
+      _draw_line_mid $W
+    fi
     _box_content "${CYAN}" "${LINE_V}" $W "  ${totals}"
     _draw_line_bot $W
   else
@@ -1756,6 +1838,10 @@ print_health_table() {
       for f in "${findings[@]}"; do
         printf '%s\n' "$(_health_finding_line 0 "$f")"
       done
+    fi
+    if ((${#notes[@]} > 0)); then
+      printf '\nNotes:\n'
+      printf '  %s\n' "${notes[@]}"
     fi
     printf '\n%s\n' "$totals"
   fi
@@ -1793,9 +1879,11 @@ print_health_json() {
     fi
     ((first)) || printf ','
     first=0
-    printf '{"id":%s,"type":"%s","status":"%s","name":"%s","cpu":%s,"mem":%s,"disk":%s,"uptime":%s,"health":"%s","ignored":%s,"findings":[' \
+    printf '{"id":%s,"type":"%s","status":"%s","name":"%s","cpu":%s,"mem":%s,"mem_note":%s,"mem_host":%s,"disk":%s,"uptime":%s,"health":"%s","ignored":%s,"findings":[' \
       "$id" "$(json_escape "$ty")" "$(json_escape "$st")" "$(json_escape "$nm")" \
-      "$(_json_num "$cpu")" "$(_json_num "$mem")" "$(_json_num "$disk")" \
+      "$(_json_num "$cpu")" "$(_json_num "$mem")" \
+      "$([[ -n "${HEALTH_MEMNOTE[$id]:-}" ]] && printf '"no-guest-data"' || printf 'null')" \
+      "$(_json_num "${HEALTH_MEMNOTE[$id]:-}")" "$(_json_num "$disk")" \
       "$([[ "$st" == "running" ]] && _json_num "$up" || printf 'null')" \
       "$hname" "$ign"
     ffirst=1
@@ -1847,6 +1935,9 @@ _health_status_line() {
   printf '  Health: CPU %s  MEM %s  DISK %s  up %s  [%s]\n' \
     "$(_pct_text "$cpu")" "$(_pct_text "$mem")" "$(_pct_text "$disk")" "$upt" \
     "$(_level_color "$lvl" "$tag")"
+  if [[ -n "${HEALTH_MEMNOTE[$want]:-}" ]]; then
+    printf '  Note:   %s\n' "$(_health_memnote_text "${HEALTH_MEMNOTE[$want]}")"
+  fi
   return 0
 }
 
@@ -2114,6 +2205,10 @@ _check_process_states() {
     pstreak="${_S_STREAK[$key]:-0}"
     psince="${_S_SINCE[$key]:-0}"
     if [[ "$clvl" == "-" ]]; then
+      if [[ "$cval" == "no-guest-data" ]]; then
+        # No guest memory data: an earlier host-RSS alert must not linger as "stale".
+        continue
+      fi
       if [[ "${gst[$cid]:-}" != "running" ]]; then
         # Guest not running: its metric alerts resolve and the CPU counter restarts.
         vals["$key"]="guest-stopped"
@@ -2182,6 +2277,10 @@ _resolved_text() {
   local chk="$1" val="$2"
   if [[ "$val" == "guest-stopped" ]]; then
     printf '%s alert cleared (guest stopped)' "$chk"
+    return 0
+  fi
+  if [[ "$val" == "no-guest-data" ]]; then
+    printf '%s alert cleared (no guest memory data; host-side value is not memory pressure)' "$chk"
     return 0
   fi
   case "$chk" in

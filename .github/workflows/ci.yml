@@ -61,6 +61,7 @@ jobs:
           bash tests/run.sh
           bash tests/test_inventory.sh
           bash tests/test_spice.sh
+          bash tests/test_health_mem.sh
 
   maintenance:
     name: Maintenance Python ${{ matrix.python }}
