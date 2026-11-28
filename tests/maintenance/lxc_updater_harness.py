@@ -1,8 +1,7 @@
 """Fail-closed dry-run harness for the pinned community-scripts LXC updater.
 
-Test helper (not shipped). It can also be pointed at a real host with
-`python3 tests/maintenance/lxc_updater_harness.py tests/maintenance/fixtures/update-lxcs.upstream --real-pct /usr/sbin/pct`;
-that run only forwards list/status/config and refuses everything else.
+Test helper (not shipped, no command-line entry point): it is imported by
+test_lxc_updater.py and only ever runs against the stubbed `pct` of the tests.
 
 Replaces the PTY/keystroke approach of /root/updater-dryrun.py. There is no
 terminal, no screen scraping and no key injection:
@@ -27,13 +26,11 @@ Verdict VERIFIED only if ALL of:
 Limitation: a script calling /usr/sbin/pct by absolute path would bypass the
 shim. The pinned script uses bare `pct`; hash pinning is the control for that.
 """
-import argparse
 import hashlib
 import os
 import re
 import signal
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -150,20 +147,3 @@ def run_dryrun(script: Path, real_pct: str, expected_sha: str = PINNED_SHA, time
             reasons.append(f'non read-only pct subcommands called: {bad}')
         details = {'pct_calls': calls, 'menu': menu, 'exit': proc.returncode}
         return ('VERIFIED' if not reasons else 'FAILED'), reasons, details
-
-
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('script', help='path to the pinned update-lxcs.sh')
-    ap.add_argument('--real-pct', default='/usr/sbin/pct')
-    ns = ap.parse_args()
-    verdict, reasons, details = run_dryrun(Path(ns.script), ns.real_pct)
-    print(verdict)
-    for r in reasons:
-        print(' -', r)
-    print(' pct calls:', details.get('pct_calls'))
-    sys.exit(0 if verdict == 'VERIFIED' else 1)
-
-
-if __name__ == '__main__':
-    main()
