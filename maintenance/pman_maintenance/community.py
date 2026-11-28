@@ -19,10 +19,10 @@ LICENSE = 'MIT'
 WEBSITE = 'https://community-scripts.org'  # GitHub homepage field of the repository
 REPOSITORY = 'community-scripts/ProxmoxVE'
 REPOSITORY_URL = 'https://github.com/' + REPOSITORY
-REVIEWED_COMMIT = 'cfa250a79597db9aa8aaadea943c9e029316a2ef'
+REVIEWED_COMMIT = '2450ee94b335ffaba261e6e09d4b290acba92fb0'
 CORE_REPOSITORY = 'community-scripts/core'
-CORE_COMMIT = '2867a755e4d1edd793612ab766c082220b1ac09f'
-CORE_SHA = '1dd9d1c82b7e77040903eb3fce832dde80b6a04e'
+CORE_COMMIT = 'e974fcad871e1ccf4a78ec8c44f32d0c4a409058'
+CORE_SHA = '9fd7babf970113ce2f780272247fbeb448a85205'
 
 # Menu groups by intent; a tool's position in TOOLS follows this order.
 GROUPS = (
@@ -52,12 +52,12 @@ TOOLS = (
      'impact': 'Schreibt ein Archiv am gewählten Ort. Ein Backup auf demselben Host schützt nicht gegen Host-Ausfall.'},
     {'id': 'update-lxcs', 'title': 'PVE LXC Updater', 'label': 'LXC Updater',
      'group': 'update', 'level': 'change',
-     'path': 'tools/pve/update-lxcs.sh', 'sha': '252972051fdd2ccf921111677965a2acb1424cb9',
+     'path': 'tools/pve/update-lxcs.sh', 'sha': '085be654751fd97487c1e73c16835ae38c15cebe',
      'summary': 'Aktualisiert Betriebssystempakete in ausgewählten LXC-Gästen.',
      'impact': 'Installiert Updates in bestätigten CTs; kann Dienste oder Gäste beeinflussen.'},
     {'id': 'fstrim', 'title': 'PVE LXC Filesystem Trim', 'label': 'LXC Filesystem Trim',
      'group': 'update', 'level': 'change',
-     'path': 'tools/pve/fstrim.sh', 'sha': 'f2b30020614632dccc9bf2300b218f304661e2cf',
+     'path': 'tools/pve/fstrim.sh', 'sha': 'e80c958c4afe2759829fe0da4fc9bff9c2d55421',
      'summary': 'TRIM für LXC-Dateisysteme auf SSD- und Thin-Provisioning-Speichern.',
      'impact': 'Ändert keine Gastdateien; meldet freie Blöcke an Storage. Betrifft ausgewählte CTs gemäß Helper-Menü.'},
     {'id': 'scaling-governor', 'title': 'PVE CPU Scaling Governor', 'label': 'CPU Scaling Governor',
@@ -72,7 +72,7 @@ TOOLS = (
      'impact': 'Paketentfernung auf dem Host. Vor Bestätigung installierte und aktive Kernel prüfen.'},
     {'id': 'clean-lxcs', 'title': 'PVE LXC Cleaner', 'label': 'LXC Cleaner',
      'group': 'clean', 'level': 'delete',
-     'path': 'tools/pve/clean-lxcs.sh', 'sha': '177feea9d1f9f442023d75ebb66a10b2a184ee67',
+     'path': 'tools/pve/clean-lxcs.sh', 'sha': '8607380243a29b43cc586c5dd6b7a582fb4b4945',
      'summary': 'Bereinigt Paketcache und auf Wunsch Logs in ausgewählten LXC-Gästen.',
      'impact': 'Löscht gewählte Cache-/Log-Dateien in den bestätigten CTs; Logs sind danach nicht mehr verfügbar.'},
     {'id': 'clean-orphaned-lvm', 'title': 'PVE Clean Orphaned LVM', 'label': 'Clean Orphaned LVM',
