@@ -21,7 +21,7 @@ Thanks for your interest in improving `proxmox-manager`!
       - Exercise the script on a Proxmox test host or mock environment when
          possible.
       - Run `bash tests/run.sh`, `bash tests/test_inventory.sh`,
-        `bash tests/test_spice.sh` and
+        `bash tests/test_spice.sh`, `bash tests/test_health_mem.sh` and
         `python3 -B -m unittest discover -s tests/maintenance -v` locally.
       - Add regression coverage to the existing test harnesses for behavior changes.
       - Document manual testing steps in the pull request description.

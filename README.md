@@ -264,6 +264,17 @@ Thresholds are percentages; `0` disables the respective level.
 | `HEALTH_MEM_WARN` | 90 | `HEALTH_MEM_CRIT` | 95 |
 | `HEALTH_DISK_WARN` | 85 | `HEALTH_DISK_CRIT` | 95 |
 | `HEALTH_CPU_RUNS` | 3 | `HEALTH_IGNORE_IDS` | Empty; e.g. `105,210` |
+| `HEALTH_MEM_HOST_ALERT` | 0 | | |
+
+**Memory of VMs without guest data.** A VM's memory value is only meaningful when
+the guest reports it (balloon statistics or a running guest agent). Otherwise
+Proxmox reports the host-side size of the QEMU process, which is close to 100% for
+a healthy VM. Above the memory threshold, `pman` queries the VM status; if the
+guest reports no memory data, the value is shown as `n/a` with a note
+(`--health`, and `mem_note`/`mem_host` in `--health --json`), raises no alert and
+resolves an alert raised earlier. Containers, guest-reported memory and a failed
+status lookup still alert. Set `HEALTH_MEM_HOST_ALERT=1` to alert on the host-side
+value anyway.
 
 State is stored in `HEALTH_STATE_DIR` (default `/var/lib/pman`, mode `0700`).
 If every configured channel fails, unsent changes remain pending for the next
@@ -396,7 +407,7 @@ Files are parsed as data, never sourced as shell code. Accepted keys:
 | --- | --- |
 | Core | `STOP_TIMEOUT`, `LOG_FILE`, `PROXMOX_MANAGER_SPICE_ADDR` |
 | Thresholds | `HEALTH_CPU_WARN`, `HEALTH_CPU_CRIT`, `HEALTH_MEM_WARN`, `HEALTH_MEM_CRIT`, `HEALTH_DISK_WARN`, `HEALTH_DISK_CRIT` |
-| Check state | `HEALTH_CPU_RUNS`, `HEALTH_IGNORE_IDS`, `HEALTH_STATE_DIR` |
+| Check state | `HEALTH_CPU_RUNS`, `HEALTH_IGNORE_IDS`, `HEALTH_MEM_HOST_ALERT`, `HEALTH_STATE_DIR` |
 | Notifications | `NTFY_URL`, `NTFY_TOKEN_FILE`, `HEALTH_MAIL_TO`, `HEALTH_MAIL_FROM` |
 
 Unknown keys produce a warning and are ignored. Health settings are validated
@@ -525,6 +536,7 @@ shellcheck proxmox-manager.sh
 bash tests/run.sh
 bash tests/test_inventory.sh
 bash tests/test_spice.sh
+bash tests/test_health_mem.sh
 python3 -B -m unittest discover -s tests/maintenance -v
 ```
 

@@ -12,6 +12,13 @@ Planned core version: **2.14.1** (prepared 2026-11-08; not published).
 
 ### Fixed
 
+- Health: do not raise a memory alert from the host-side QEMU size of a VM that
+  reports no guest memory data (balloon off, guest agent not running). Measured on
+  PVE 9.3.1, such a VM showed 99.95% and a permanent CRITICAL alert. The value is
+  now `n/a` with an explicit note (`--health`, `mem_note`/`mem_host` in
+  `--health --json`), an alert raised earlier is resolved with a reason, and
+  `HEALTH_MEM_HOST_ALERT=1` restores the old behaviour. Guest-reported memory,
+  containers and a failed status lookup still alert.
 - Configure SPICE through QXL only, preserve VGA properties and request authenticated
   connection files through the Proxmox proxy instead of inventing ports.
 - Report failed VM/CT inventory queries with a nonzero exit status instead of
@@ -20,6 +27,23 @@ Planned core version: **2.14.1** (prepared 2026-11-08; not published).
   after a cancelled diagnostic is retained.
 - Isolate the Bash test viewer marker in its temporary test directory.
 - Gate releases on Bash/Python tests, tag/core-version agreement and asset checksums.
+
+### Maintenance module 1.0.6
+
+- Re-pin the reviewed community-scripts sources to ProxmoxVE `2450ee9` and core
+  `e974fca`. The previous pin no longer matched upstream `main` for `update-lxcs`,
+  `fstrim`, `clean-lxcs` and `core.func`, so the preflight blocked all eight helper
+  tools. The new `core.func` supports PVE 9.0-9.3 (PVE 9.3.1 verified); none of the
+  eight tools calls its version check. The reviewed changes: updater and cleaner
+  report failed containers and exit with the apt code, `fstrim` skips containers that
+  do not start, `core.func` bounds `pveam` calls and handles signals.
+- Tests: offline regression suite for the pinned LXC updater (simulated container IDs
+  and update commands, stubbed `pct`/`whiptail`; ESC, cancel and "No" abort without
+  touching a container; exact ID matching; failure exit codes), a fail-closed dry-run
+  harness, and failure-handling tests for the launcher (exit codes, syntax errors,
+  signals, interrupt cleanup, oversized and tampered downloads, timeout, inherited
+  environment). A test ties the updater fixture to the pin, so a re-pin forces a
+  review.
 
 ### Maintenance module 1.0.5
 

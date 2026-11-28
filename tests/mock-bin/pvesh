@@ -4,6 +4,9 @@
 # The token @NOW@ in a fixture is replaced with the current epoch.
 # PMAN_MOCK_PVESH_FAIL=1 makes every call fail; PMAN_MOCK_PVESH_SLEEP=N delays each call.
 # PMAN_MOCK_PVESH_LOG: append argv; PMAN_MOCK_FD_LOG: append the targets of open fds.
+# PMAN_MOCK_QEMU_STATUS_DIR: directory with <vmid>.json answering qemu/<vmid>/status/current;
+#   a missing file fails the call (simulates a status query error). Unset: the guest reports
+#   its own memory (ballooninfo present), i.e. the pre-existing behaviour.
 set -euo pipefail
 
 if [[ -n "${PMAN_MOCK_PVESH_LOG:-}" ]]; then
@@ -44,6 +47,20 @@ case "${2:-}" in
 {"id":"qemu/9000","type":"qemu","vmid":9000,"node":"mock-host","name":"tpl-debian","status":"stopped","template":1,"cpu":0,"maxcpu":1,"mem":0,"maxmem":1073741824,"disk":0,"maxdisk":10737418240,"uptime":0},
 {"id":"qemu/300","type":"qemu","vmid":300,"node":"other-node","name":"vm-elsewhere","status":"running","template":0,"cpu":0.99,"maxcpu":2,"mem":1073741824,"maxmem":1073741824,"disk":0,"maxdisk":10737418240,"uptime":100}
 ]'
+    ;;
+  /nodes/*/qemu/*/status/current)
+    vmid="${2#/nodes/*/qemu/}"
+    vmid="${vmid%/status/current}"
+    if [[ -n "${PMAN_MOCK_QEMU_STATUS_DIR:-}" ]]; then
+      if [[ -f "$PMAN_MOCK_QEMU_STATUS_DIR/$vmid.json" ]]; then
+        cat "$PMAN_MOCK_QEMU_STATUS_DIR/$vmid.json"
+      else
+        echo "mock pvesh: no status fixture for $vmid" >&2
+        exit 2
+      fi
+    else
+      printf '{"mem":536870912,"maxmem":2147483648,"memhost":600000000,"ballooninfo":{"actual":2147483648,"free_mem":1000000000,"total_mem":2000000000},"freemem":1000000000}\n'
+    fi
     ;;
   /nodes/*/tasks)
     emit "${PMAN_MOCK_TASKS:-}" '[
