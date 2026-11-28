@@ -276,6 +276,17 @@ Schwellenwerte sind Prozentangaben; `0` deaktiviert die jeweilige Stufe.
 | `HEALTH_MEM_WARN` | 90 | `HEALTH_MEM_CRIT` | 95 |
 | `HEALTH_DISK_WARN` | 85 | `HEALTH_DISK_CRIT` | 95 |
 | `HEALTH_CPU_RUNS` | 3 | `HEALTH_IGNORE_IDS` | Leer; z. B. `105,210` |
+| `HEALTH_MEM_HOST_ALERT` | 0 | | |
+
+**Arbeitsspeicher von VMs ohne Gastdaten.** Der Speicherwert einer VM ist nur
+aussagekräftig, wenn der Gast ihn meldet (Ballooning-Statistik oder laufender
+Gast-Agent). Sonst meldet Proxmox die Größe des QEMU-Prozesses auf dem Host, die bei
+einer gesunden VM nahe 100 % liegt. Oberhalb der Speicherschwelle fragt `pman` den
+VM-Status ab; meldet der Gast keine Speicherdaten, erscheint der Wert als `n/a` mit
+Hinweis (`--health`, sowie `mem_note`/`mem_host` in `--health --json`), löst keinen
+Alarm aus und beendet einen früher ausgelösten Alarm. Container, vom Gast gemeldeter
+Speicher und eine fehlgeschlagene Statusabfrage alarmieren weiterhin. Mit
+`HEALTH_MEM_HOST_ALERT=1` wird trotzdem auf den Host-Wert alarmiert.
 
 Der Zustand wird in `HEALTH_STATE_DIR` gespeichert (Standard `/var/lib/pman`,
 Modus `0700`). Scheitern alle eingerichteten Kanäle, bleiben ungesendete
@@ -414,7 +425,7 @@ Zulässige Schlüssel:
 | --- | --- |
 | Kern | `STOP_TIMEOUT`, `LOG_FILE`, `PROXMOX_MANAGER_SPICE_ADDR` |
 | Schwellenwerte | `HEALTH_CPU_WARN`, `HEALTH_CPU_CRIT`, `HEALTH_MEM_WARN`, `HEALTH_MEM_CRIT`, `HEALTH_DISK_WARN`, `HEALTH_DISK_CRIT` |
-| Prüfzustand | `HEALTH_CPU_RUNS`, `HEALTH_IGNORE_IDS`, `HEALTH_STATE_DIR` |
+| Prüfzustand | `HEALTH_CPU_RUNS`, `HEALTH_IGNORE_IDS`, `HEALTH_MEM_HOST_ALERT`, `HEALTH_STATE_DIR` |
 | Benachrichtigungen | `NTFY_URL`, `NTFY_TOKEN_FILE`, `HEALTH_MAIL_TO`, `HEALTH_MAIL_FROM` |
 
 Unbekannte Schlüssel werden mit einer Warnung ignoriert. Die Zustandsoptionen
@@ -548,6 +559,7 @@ shellcheck proxmox-manager.sh
 bash tests/run.sh
 bash tests/test_inventory.sh
 bash tests/test_spice.sh
+bash tests/test_health_mem.sh
 python3 -B -m unittest discover -s tests/maintenance -v
 ```
 
