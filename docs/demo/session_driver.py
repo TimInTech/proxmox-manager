@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import time
+import traceback
 import pexpect
 
 
@@ -138,6 +139,10 @@ class StreamAnonymizer:
         line = line.replace("Host (pve).", "Host (pve-node-01).")
         line = re.sub(r"\bfritz\.box\b", "localdomain", line)
 
+        # Free text of 'pman --check': "... 9 guests on pve" and "Title: pman pve: CRIT"
+        line = re.sub(r"\bguests on pve(?![\w-])", "guests on pve-node-01", line)
+        line = re.sub(r"\bpman pve:", "pman pve-node-01:", line)
+
         # 5. SSH disconnect banner
         line = re.sub(r"Connection to .* closed\.", "", line)
 
@@ -162,12 +167,12 @@ def drive_session(log_path: str | None = None, cast_path: str | None = None,
         cols=cols,
         rows=rows,
     )
-    
+
     # Notify orchestrator that terminal is open and ready
     with open(ready_marker, "w") as f:
         f.write("ready\n")
 
-    # Spawn remote pman interactive session over SSH
+    # One real login shell on the PVE node (plain "$ " prompt, no profile, no history file)
     child = pexpect.spawn(
         "ssh",
         [
@@ -177,92 +182,133 @@ def drive_session(log_path: str | None = None, cast_path: str | None = None,
             "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=8",
             "pve",
-            "TERM=xterm-256color",
-            "pman",
+            "env", "TERM=xterm-256color", "PS1='$ '", "HISTFILE=/dev/null",
+            "bash", "--norc", "--noprofile", "-i",
         ],
         encoding=None,
         echo=False,
         dimensions=(rows, cols),
     )
     child.logfile_read = anonymizer
+    child.delaybeforesend = None  # typing speed is controlled by type_text only
     markers: dict[str, float] = {}
+    prompt = rb"\$ $"
+    arrow = b"\xe2\x86\x92"  # '→' of the pman input prompt
 
     def mark(name: str) -> None:
         markers[name] = round(time.time() - anonymizer.start_time, 2)
 
+    def type_text(text: str, delay: float = 0.04) -> None:
+        for ch in text:
+            child.send(ch.encode())
+            time.sleep(delay)
+
+    def key(data: bytes, wait: float = 0.0) -> None:
+        child.send(data)
+        if wait:
+            time.sleep(wait)
+
     try:
-        # Phase 1: Wait for Startansicht (main menu table and prompt)
-        child.expect(b"\xe2\x86\x92", timeout=12)  # '→'
-        # Hold start view for ~2.5s (t=2.0s OCR will capture 'PROXMOX MANAGER')
-        time.sleep(2.5)
+        # Phase 1: shell prompt, start the interactive manager
+        child.expect(prompt, timeout=15)
+        time.sleep(0.8)
+        type_text("pman")
+        time.sleep(0.4)
+        child.send(b"\r")
+        child.expect(arrow, timeout=15)
+        mark("inventory")
+        time.sleep(2.0)
 
-        # Phase 2: Open Health overview
-        child.send(b"h\n")
+        # Phase 2: guest action menu of the VM that has a real health warning
+        type_text("9000", 0.12)
+        child.send(b"\r")
+        child.expect(b"Selection \\[1-10\\]", timeout=10)
+        mark("actions")
+        time.sleep(1.3)
+        type_text("4", 0.1)
+        child.send(b"\r")
+        child.expect(b"Health: CPU", timeout=10)
+        mark("status")
+        time.sleep(2.4)
+        child.send(b"\r")
+        child.expect(arrow, timeout=10)
+        time.sleep(0.4)
+
+        # Phase 3: IP lookup of a container (read only)
+        type_text("110", 0.12)
+        child.send(b"\r")
+        child.expect(b"Selection \\[1-8\\]", timeout=10)
+        time.sleep(0.8)
+        type_text("7", 0.1)
+        child.send(b"\r")
+        child.expect(b"IPv4 address\\(es\\) for CT 110 \\(netalertx\\):", timeout=15)
+        child.expect(b"Press Enter", timeout=10)
+        mark("ip")
+        time.sleep(1.9)
+        child.send(b"\r")
+        child.expect(arrow, timeout=10)
+        time.sleep(0.6)
+
+        # Phase 4: health overview of all guests
+        child.send(b"h\r")
         child.expect(b"Press Enter to continue...", timeout=10)
-        # Hold health view for ~5.0s (t=8.0s OCR will capture 'Health')
-        time.sleep(5.0)
+        mark("health")
+        time.sleep(3.3)
+        child.send(b"\r")
+        child.expect(arrow, timeout=10)
+        time.sleep(0.8)
 
-        # Phase 3: Return to Main Menu
-        child.send(b"\n")
-        child.expect(b"\xe2\x86\x92", timeout=10)
-        time.sleep(1.5)
-
-        # Phase 4: Open Maintenance Menu
-        child.send(b"m\n")
+        # Phase 5: optional host maintenance, community helper menu (nothing is started)
+        child.send(b"m\r")
         child.expect(b"Storage, Dateisysteme", timeout=10)
         mark("maintenance")
-        time.sleep(0.8)
-
-        # Navigate down 3 times to 'Proxmox VE Helper-Scripts (8)'
+        time.sleep(1.3)
         child.send(b"\x1bOB\x1bOB\x1bOB")
         child.expect(b"Helper-Scripts \\(8\\)", timeout=5)
-        time.sleep(0.8)
-
-        # Enter the Helper-Scripts (Community) menu
-        child.send(b"\n")
+        time.sleep(0.6)
+        child.send(b"\r")
         child.expect(b"Community-Skripte", timeout=5)
         mark("community")
-        # Hold the menu for ~4.8s (t=18.0s OCR will capture 'Helper-Scripts')
-        time.sleep(4.8)
-
-        # Phase 5: select 'Kernel Clean' ([LÖSCHT]) and open its confirmation.
-        # Enter only checks upstream metadata and downloads the pinned file; nothing is run.
-        for _ in range(5):
-            child.send(b"\x1bOB")
-            time.sleep(0.35)
-        # curses only redraws changed cells, so wait for the newly written file name
-        child.expect(b"kernel-clean\\.sh", timeout=5)
-        time.sleep(1.5)
-        child.send(b"\n")
-        child.expect(b"FREMDER CODE", timeout=60)
-        mark("confirm")
-        # Hold the confirmation (exact URL, command, root notice) for ~5.5s
-        time.sleep(5.5)
-
-        # Show the verified source code (read only), then cancel without starting
-        child.send(b"v")
-        child.expect(b"Bytes werden gestartet", timeout=5)
-        mark("preview")
-        time.sleep(2.5)
-        child.send(b"\x1b")  # back to the confirmation
-        time.sleep(0.8)
-        child.send(b"\x1b")  # cancel: no helper script is started
-        child.expect(b"Start abgebrochen", timeout=5)
-        mark("cancelled")
-        time.sleep(0.8)
-        child.send(b"\x1b")  # leave the Helper-Scripts menu
+        time.sleep(2.6)
+        child.send(b"\x1b")  # leave the Helper-Scripts menu without starting anything
         child.expect(b"Helper-Scripts \\(8\\)", timeout=5)
-        time.sleep(0.6)
+        time.sleep(0.4)
+        child.send(b"q")      # leave maintenance
+        child.expect(arrow, timeout=5)
+        time.sleep(0.4)
+        child.send(b"q\r")    # leave pman
+        child.expect(prompt, timeout=10)
+        time.sleep(0.4)
 
-        # Phase 6: Exit Maintenance back to Main Menu
-        child.send(b"q")
-        child.expect(b"\xe2\x86\x92", timeout=5)
-        time.sleep(0.6)
-
-        # Phase 7: Exit pman cleanly
-        child.send(b"q\n")
+        # Phase 6: scriptable use, read only
+        child.send(b"\x0c")  # Ctrl-L
+        time.sleep(0.5)
+        type_text("pman --list --filter running")
+        time.sleep(0.4)
+        child.send(b"\r")
+        child.expect(b"Count:", timeout=15)
+        child.expect(prompt, timeout=10)
+        mark("cli_list")
+        time.sleep(1.8)
+        child.send(b"\x0c")
+        time.sleep(0.4)
+        type_text('pman --check --dry-run; echo "exit code: $?"')
+        time.sleep(0.4)
+        child.send(b"\r")
+        child.expect(b"exit code: \\d", timeout=60)
+        child.expect(prompt, timeout=10)
+        mark("cli_check")
+        time.sleep(4.2)
+        type_text("exit")
+        child.send(b"\r")
         child.expect(pexpect.EOF, timeout=5)
         mark("end")
+    except Exception:
+        # kitty hides the driver's stderr, so keep the reason next to the artifacts
+        if marker_path:
+            with open(os.path.join(os.path.dirname(marker_path), "driver_error.log"), "w", encoding="utf-8") as err:
+                err.write(f"screen before failure:\n{child.before[-600:]!r}\n\n{traceback.format_exc()}")
+        raise
     finally:
         if marker_path:
             with open(marker_path, "w", encoding="utf-8") as handle:

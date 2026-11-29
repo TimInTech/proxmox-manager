@@ -3,7 +3,7 @@
 
 Validates:
 1. Stream geometry, duration, framerate, and size via ffprobe.
-2. OCR keyword extraction at seconds 2, 8, 18 and inside the confirmation screen via tesseract.
+2. OCR keyword extraction inside every demo phase (times recorded by the driver) via tesseract.
 3. Privacy validation (zero real IPs, zero real node names) across OCR & PTY stream.
 """
 
@@ -75,10 +75,27 @@ def cast_output(cast_path: str) -> str:
     return strip_ansi("".join(parts))
 
 
-def confirmation_time(marker_path: str) -> float:
-    """Seconds into the session when the confirmation screen appeared (recorded by the driver)."""
+def load_markers(marker_path: str) -> dict:
+    """Seconds into the session when each phase appeared (recorded by the driver)."""
     with open(marker_path, "r", encoding="utf-8") as handle:
-        return float(json.load(handle)["confirm"])
+        return json.load(handle)
+
+
+# (marker, seconds after the marker, regex that must be on screen, label)
+OCR_CHECKS = [
+    ("inventory", 1.5, r"PROXMOX\s+MANAGER", "inventory: title"),
+    ("actions", 1.0, r"Start.*Stop.*Restart", "guest action menu"),
+    ("status", 1.5, r"Health:.*WARN", "guest status: health WARN"),
+    ("ip", 1.0, r"IPv4.*netalertx", "IP lookup"),
+    ("health", 1.5, r"Findings", "health overview: findings"),
+    ("maintenance", 1.0, r"Wartung|Dateisysteme|SMART", "maintenance menu"),
+    ("community", 1.5, r"Helper[-\s]?Scripts", "community helper menu"),
+    ("cli_list", 1.0, r"haos-16\.3|netalertx", "pman --list"),
+    ("cli_check", 1.5, r"exit\s+code:\s*\d", "pman --check --dry-run exit code"),
+]
+
+
+EXPECT_W, EXPECT_H = 1280, 880  # must match WIDTH/HEIGHT in build_demo.py
 
 
 def main() -> int:
@@ -114,9 +131,9 @@ def main() -> int:
     v_fps_parts = [int(p) for p in v_stream["r_frame_rate"].split("/")]
     v_fps = v_fps_parts[0] / v_fps_parts[1] if len(v_fps_parts) == 2 else float(v_fps_parts[0])
 
-    # Check Raw constraints: 1280x720, 30fps, 20-60s duration
-    ok_res = (v_width == 1280 and v_height == 720)
-    checks.append(("Raw Video Resolution", f"{v_width}x{v_height} (expected 1280x720)", ok_res))
+    # Check Raw constraints: canvas size, 30fps, 20-65s duration
+    ok_res = (v_width == EXPECT_W and v_height == EXPECT_H)
+    checks.append(("Raw Video Resolution", f"{v_width}x{v_height} (expected {EXPECT_W}x{EXPECT_H})", ok_res))
     if not ok_res:
         errors.append(f"Raw resolution mismatch: {v_width}x{v_height}")
 
@@ -125,8 +142,8 @@ def main() -> int:
     if not ok_fps:
         errors.append(f"Raw framerate mismatch: {v_fps}")
 
-    ok_dur = (20.0 <= v_duration <= 60.0)
-    checks.append(("Raw Video Duration", f"{v_duration:.2f}s (expected 20.0s - 60.0s)", ok_dur))
+    ok_dur = (20.0 <= v_duration <= 65.0)
+    checks.append(("Raw Video Duration", f"{v_duration:.2f}s (expected 20.0s - 65.0s)", ok_dur))
     if not ok_dur:
         errors.append(f"Raw duration out of bounds: {v_duration:.2f}s")
 
@@ -139,8 +156,8 @@ def main() -> int:
     g_fps_parts = [int(p) for p in g_stream["r_frame_rate"].split("/")]
     g_fps = g_fps_parts[0] / g_fps_parts[1] if len(g_fps_parts) == 2 else float(g_fps_parts[0])
 
-    ok_g_w = (1100 <= g_width <= 1280)
-    checks.append(("GIF Width", f"{g_width} px (expected 1100 - 1280 px)", ok_g_w))
+    ok_g_w = (g_width == EXPECT_W)
+    checks.append(("GIF Width", f"{g_width} px (expected {EXPECT_W} px)", ok_g_w))
     if not ok_g_w:
         errors.append(f"GIF width out of bounds: {g_width}")
 
@@ -158,52 +175,27 @@ def main() -> int:
     # 2. FRAME EXTRACTION & OCR (tesseract)
     # -------------------------------------------------------------------------
     import tempfile
+    markers = load_markers(os.path.join(out_dir, "demo_markers.json"))
+    ocr_texts: list[str] = []
     with tempfile.TemporaryDirectory() as tmp_dir:
-        f2_path = os.path.join(tmp_dir, "frame_sec02.png")
-        f8_path = os.path.join(tmp_dir, "frame_sec08.png")
-        f18_path = os.path.join(tmp_dir, "frame_sec18.png")
-
-        extract_frame(raw_video, 2.0, f2_path)
-        extract_frame(raw_video, 8.0, f8_path)
-        extract_frame(raw_video, 18.0, f18_path)
-        f_conf_path = os.path.join(tmp_dir, "frame_confirm.png")
-        conf_t = confirmation_time(os.path.join(out_dir, "demo_markers.json"))
-        extract_frame(raw_video, conf_t + 2.5, f_conf_path)
-        ocr_conf = ocr_image(f_conf_path)
-
-        ocr_2 = ocr_image(f2_path)
-        ocr_8 = ocr_image(f8_path)
-        ocr_18 = ocr_image(f18_path)
-
-    # Check keyword 1: "PROXMOX MANAGER" at second 2
-    ok_ocr2 = bool(re.search(r"PROXMOX\s+MANAGER", ocr_2, re.IGNORECASE))
-    checks.append(("OCR @ 2.0s: 'PROXMOX MANAGER'", "Found in frame" if ok_ocr2 else "MISSING", ok_ocr2))
-    if not ok_ocr2:
-        errors.append("Keyword 'PROXMOX MANAGER' missing in frame at 2.0s")
-
-    # Check keyword 2: "Health" at second 8
-    ok_ocr8 = bool(re.search(r"\bHEALTH\b", ocr_8, re.IGNORECASE))
-    checks.append(("OCR @ 8.0s: 'Health'", "Found in frame" if ok_ocr8 else "MISSING", ok_ocr8))
-    if not ok_ocr8:
-        errors.append("Keyword 'Health' missing in frame at 8.0s")
-
-    # Check keyword 3: "Helper-Scripts" (named source of the community tools) at second 18
-    ok_ocr18 = bool(re.search(r"Helper[-\s]?Scripts", ocr_18, re.IGNORECASE))
-    checks.append(("OCR @ 18.0s: 'Helper-Scripts'", "Found in frame" if ok_ocr18 else "MISSING", ok_ocr18))
-    if not ok_ocr18:
-        errors.append("Keyword 'Helper-Scripts' missing in frame at 18.0s")
-
-    # Check keyword 4: the confirmation names the foreign code and the root privilege
-    ok_conf = bool(re.search(r"FREMDER\s+CODE", ocr_conf, re.IGNORECASE)) and bool(
-        re.search(r"\broot\b", ocr_conf, re.IGNORECASE))
-    checks.append(("OCR @ confirmation: 'FREMDER CODE'+root", "Found in frame" if ok_conf else "MISSING", ok_conf))
-    if not ok_conf:
-        errors.append("Confirmation screen text (FREMDER CODE / root) missing")
+        for name, offset, pattern, label in OCR_CHECKS:
+            if name not in markers:
+                checks.append((f"OCR {name}: {label}", "marker missing", False))
+                errors.append(f"Driver did not reach phase '{name}'")
+                continue
+            frame = os.path.join(tmp_dir, f"frame_{name}.png")
+            extract_frame(raw_video, markers[name] + offset, frame)
+            text = ocr_image(frame)
+            ocr_texts.append(text)
+            found = bool(re.search(pattern, text, re.IGNORECASE | re.DOTALL))
+            checks.append((f"OCR @ {markers[name] + offset:5.1f}s: {label}"[:36], "Found in frame" if found else "MISSING", found))
+            if not found:
+                errors.append(f"'{label}' not recognised in the frame {offset}s after phase '{name}'")
 
     # -------------------------------------------------------------------------
     # 3. PRIVACY CHECK (Regex Scan across OCR, PTY Stream, and Cast)
     # -------------------------------------------------------------------------
-    ocr_combined = f"{ocr_2}\n{ocr_8}\n{ocr_18}\n{ocr_conf}"
+    ocr_combined = "\n".join(ocr_texts)
     pty_text = ""
     if os.path.isfile(pty_log):
         with open(pty_log, "rb") as f:
@@ -222,6 +214,8 @@ def main() -> int:
         (r"\bpve\.fritz\.box\b", "Real FQDN ('pve.fritz.box')"),
         (r"Host \(pve\)", "Real host name on the confirmation screen"),
         (r"\bfritz\.box\b", "Local FritzBox domain"),
+        (r"\bguests on pve(?![\w-])", "Real node name in the check summary"),
+        (r"\bpman pve:", "Real node name in the notification title"),
     ]
 
     privacy_violations: list[str] = []

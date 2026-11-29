@@ -2,12 +2,15 @@
 
 Dieses Verzeichnis enthält die vollständige, reproduzierbare Headless-Pipeline zur pixelgenauen Erstellung des Demo-GIFs und Rohvideos für **Proxmox Manager**.
 
-Die Demo zeigt ausschließlich aktuell implementierte, lesende Oberflächen auf dem PVE-Host:
-1. **Startansicht**: VM-/CT-Instanztabelle mit Status, Typ und Tastenkürzeln.
-2. **Health-Übersicht (`h`)**: CPU-, MEM-, DISK-Auslastung, Uptime, OK/CRIT-Bewertung und Findings.
-3. **Hauptmenü**: Rückkehr in die Hauptansicht.
-4. **Host-Wartungsmenü (`m`)**: Curses-basierte Host-Wartungsoberfläche.
-5. **Proxmox VE Helper-Scripts (Community)**: gruppierte Werkzeuge mit Gefahrenstufe, anschließend Bestätigungsschirm (Quelle, Befehl, Root-Hinweis) und Quellcode-Vorschau für „Kernel Clean“ – ohne Mutation, das Skript wird abgebrochen und nie gestartet.
+Die Demo läuft real auf dem PVE-Host (SSH-Alias `pve`) und zeigt ausschließlich lesende Abläufe:
+1. **Startansicht**: `pman` aus der Shell starten, VM-/CT-Inventar.
+2. **Aktionsmenü (VMID `9000`)**: Start/Stop/Restart/Status/Konsole/Snapshots/IP/SPICE; **Status** mit Health-Zeile (echtes `WARN`: Speicher 95 %).
+3. **IP-Info (CT `110`)**: Abfrage per `pct exec` (Adressen pseudonymisiert).
+4. **Health-Übersicht (`h`)**: CPU/MEM/DISK/Uptime, OK/WARN/CRIT und Findings.
+5. **Wartung (`m`)** und **Helper-Scripts (Community)**: Herkunft, Lizenz, Gefahrenstufen; das Menü wird verlassen, nichts gestartet.
+6. **Skriptbare Nutzung**: `pman --list --filter running` und `pman --check --dry-run` mit Exit-Code (nichts gesendet, kein Zustand gespeichert).
+
+Nicht gezeigt: Start des Helper-Scripts samt Bestätigungsschirm. Auf dem Demo-Host blockiert pman den Start, solange der gepinnte Upstream-Stand (`core.func`) nicht zum aktuellen Upstream passt („Start blockiert – nichts wurde ausgeführt“); das gehört in einen Re-Pin-Release, nicht in die Demo.
 
 ---
 
@@ -18,7 +21,7 @@ Die Pipeline trennt Session-Steuerung, Datenanonymisierung, Rendering und Verifi
 ```
 ┌────────────────────────────────┐
 │  Xvfb Headless Display (:99)   │
-│  (1280×720, 24-bit TrueColor)  │
+│  (1280×880, 24-bit TrueColor)  │
 │                                │
 │   ┌──────────────────────────┐ │
 │   │  Frameless Kitty Terminal │ │
@@ -35,8 +38,8 @@ Die Pipeline trennt Session-Steuerung, Datenanonymisierung, Rendering und Verifi
                ▼
 ┌────────────────────────────────┐
 │ docs/demo/out/                 │
-│ ├── proxmox-manager-demo-raw   │ (1280×720, H.264, 30 fps)
-│ ├── proxmox-manager-demo.gif   │ (1280×720, 12 fps, dither=none)
+│ ├── proxmox-manager-demo-raw   │ (1280×880, H.264, 30 fps)
+│ ├── proxmox-manager-demo.gif   │ (1280×880, 12 fps, dither=none)
 │ ├── proxmox-manager-demo.cast  │ (Asciinema v2 Event-Stream, 33 KB)
 │ └── pty_stream.log             │ (Anonymisierter Stream-Dump)
 └────────────────┬───────────────┘
@@ -45,13 +48,13 @@ Die Pipeline trennt Session-Steuerung, Datenanonymisierung, Rendering und Verifi
         └── index.html (Interaktiver Vektor-Player mit Kapiteln & Textauswahl)
                  │
        verify_demo.py (Automated Validation)
-        ├── OCR (tesseract) @ 2s, 8s, 18s
+        ├── OCR (tesseract) in jeder Phase (Zeiten aus demo_markers.json)
         ├── Privacy regex scanner (0 leaks in OCR, PTY, Cast)
         └── ffprobe stream & size checks
 ```
 
 ### 1. Deterministischer Session-Treiber (`session_driver.py`)
-- Steuert die echte `pman`-Konsole über SSH (`ssh -tt pve 'TERM=xterm-256color pman'`) an.
+- Öffnet über SSH eine echte Shell auf dem PVE (`ssh -tt pve … bash --norc -i`, Prompt `$ `) und tippt die Befehle wie ein Nutzer (`pman`, `pman --list …`, `pman --check --dry-run`).
 - Verwendet kein blindes `sleep`-Piping: Eine `pexpect`-Zustandsmaschine wartet auf konkrete Text-Buffer vor jeder Aktion (`h`, Enter, `m`, Cursor-Navigation, Esc, `q`).
 - Keine schreibenden Aktionen: Es werden keine Installationen, Services, Reboots oder mutierenden Helper gestartet.
 
@@ -64,19 +67,19 @@ Die Pipeline trennt Session-Steuerung, Datenanonymisierung, Rendering und Verifi
   - SSH-Disconnect-Banner werden im Bytestrom bereinigt.
 
 ### 3. Headless Rendering & Geometrie (`build_demo.py`)
-- Rendering läuft isoliert in `Xvfb :99 -screen 0 1280x720x24`.
+- Rendering läuft isoliert in `Xvfb :99 -screen 0 1280x880x24` (hoch genug, dass Logo, Tabelle und Menü ohne Abschneiden passen).
 - Rahmenterminal (Kitty) mit `DejaVu Sans Mono` bei `15.5 pt` und `window_padding_width=24` füllt das Canvas exakt aus.
 - Keine Skalierungsunschärfe, keine Fensterrahmen, kein Desktop-Hintergrund, keine Terminal-in-Terminal-Verschachtelung.
 
 ### 4. Artefakt-Generierung
-- **Rohvideo**: `1280×720`, H.264, 30 fps, ca. 40–45 Sekunden Dauer (abhängig von der Netzwerkprüfung vor der Bestätigung).
-- **GIF**: `1280×720`, 12 fps, optimierte Palette (`palettegen=max_colors=128:stats_mode=diff`, `paletteuse=dither=none`), Dateigröße unter 1 MB (Ziel < 10 MB).
+- **Rohvideo**: `1280×880`, H.264, 30 fps, ca. 60 Sekunden Dauer (abhängig von der Antwortzeit des Hosts).
+- **GIF**: `1280×880`, 12 fps, optimierte Palette (`palettegen=max_colors=128:stats_mode=diff`, `paletteuse=dither=none`), Dateigröße ca. 2–3 MB (Ziel < 10 MB).
 - **Asciinema Cast**: `docs/demo/out/proxmox-manager-demo.cast` (33 KB NDJSON mit exakten Timestamps und Terminal-Events).
 
 ### 5. Interaktiver Web-Vektor-Player (`index.html` / `build_player.py`)
 - Standalone HTML5-Webplayer mit integriertem Asciinema-Player v3 (Canvas/WASM-Rendering).
 - Vollständige Wiedergabesteuerung: Play/Pause, Timeline-Scrubber, 1x/2x Geschwindigkeit, Vollbild.
-- Interaktive Kapitelsprungmarken: Direktes Anspringen von Startansicht, Health-Check, Wartungsmenü, Helper-Scripts, Bestätigung, Quellcode und Exit.
+- Interaktive Kapitelsprungmarken: Direktes Anspringen von Inventar, Aktionsmenü, Status, IP-Info, Health, Wartung, Helper-Scripts und den beiden Shell-Aufrufen (Kapitel werden aus `demo_markers.json` erzeugt).
 - **Freie Textauswahl**: Alle Terminalinhalte können direkt mit der Maus markiert und per Tastatur kopiert werden (`Strg+C`).
 - Offline- und Online-fähig: Lädt lokale Vendor-Assets (`vendor/`) oder eingebetteten Cast, funktioniert sowohl via `file://` als auch auf Webservern oder GitHub Pages.
 
@@ -108,13 +111,10 @@ python3 docs/demo/verify_demo.py
 
 ### Kriterien & Prüfpunkte:
 1. **ffprobe Stream-Validierung**:
-   - Rohvideo: Exakt 1280×720, 30 fps, Dauer zwischen 20.0s und 60.0s.
-   - GIF: 1100–1280 px Breite, 10–12 fps, Dateigröße < 10 MB.
+   - Rohvideo: Exakt 1280×880, 30 fps, Dauer zwischen 20.0s und 65.0s.
+   - GIF: 1280 px Breite, 10–12 fps, Dateigröße < 10 MB.
 2. **OCR-Prüfung (`tesseract`)**:
-   - Sekunde 2.0: Extrahiert Frame und verifiziert Schlüsselbegriff `"PROXMOX MANAGER"`.
-   - Sekunde 8.0: Extrahiert Frame und verifiziert Schlüsselbegriff `"Health"`.
-   - Sekunde 18.0: Extrahiert Frame und verifiziert Schlüsselbegriff `"Helper-Scripts"`.
-   - Bestätigungsschirm (Zeitpunkt aus der eingecheckten `out/demo_markers.json`, vom Treiber aufgezeichnet): verifiziert `"FREMDER CODE"` und `root`.
+   - Pro Phase (Marker des Treibers + Versatz) wird ein Frame extrahiert und auf ein erwartetes Merkmal geprüft: Titel, Aktionsmenü, `Health: … WARN`, IP-Abfrage, `Findings`, Wartungsmenü, Helper-Scripts, `pman --list`, Exit-Code von `pman --check --dry-run`.
 3. **Privacy-Check (Regex)**:
    - Vollständiger Scan der OCR-Texte aller Frames und des gesamten aufgezeichneten PTY-Bytestroms (`pty_stream.log`).
-   - Verifiziert 0 Treffer für reale Hostnamen (`Node: pve`, `Host (pve)`, `pve.fritz.box`; Steuerzeichen werden vor dem Scan entfernt, damit durch Farbcodes getrennte Namen gefunden werden) und RFC1918-IPs (`192.168.*`, `10.*`, `172.16-31.*`).
+   - Verifiziert 0 Treffer für reale Hostnamen (`Node: pve`, `Host (pve)`, `pve.fritz.box`, `guests on pve`, `pman pve:`; Steuerzeichen werden vor dem Scan entfernt, damit durch Farbcodes getrennte Namen gefunden werden) und RFC1918-IPs (`192.168.*`, `10.*`, `172.16-31.*`).
