@@ -13,11 +13,12 @@ Ein optionales Python-Modul ergänzt Speicherdiagnosen und Host-Wartung.
 
 [English](README.md) · Deutsch
 
-![Terminal-Demo mit Gastinventar, Zustandsprüfung und Wartungsoberfläche](docs/demo/out/proxmox-manager-demo.gif)
+![Terminal-Demo: Gastinventar, Aktionsmenü, Zustandsübersicht und skriptbare Prüfungen auf einem echten Proxmox-VE-Knoten](docs/demo/out/proxmox-manager-demo.gif)
 
-Lesende Aufzeichnung: Inventar, Zustandsübersicht, Host-Wartung und die
-Bestätigung eines Community-Skripts mit Quellcode-Vorschau. Es werden keine
-Wartungsänderungen ausgeführt.
+Lesende Aufzeichnung auf einem echten Proxmox-VE-Knoten: Inventar, Aktionsmenü
+mit Health-Zeile, IP-Abfrage, Zustandsübersicht, optionale Wartung samt
+Community-Skript-Menü, danach `pman --list` und `pman --check --dry-run` mit
+Exit-Code. Host und Adressen sind pseudonymisiert; es wird nichts verändert.
 [Lokaler interaktiver Player](docs/demo/index.html) ·
 [Details zur Aufzeichnung](docs/demo/README.md). Den Player aus einem lokalen
 Checkout als HTML-Datei öffnen; GitHub zeigt den Quelltext an.

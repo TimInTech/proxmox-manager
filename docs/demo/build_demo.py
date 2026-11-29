@@ -17,6 +17,8 @@ SESSION_DRIVER = os.path.join(DEMO_DIR, "session_driver.py")
 VERIFY_SCRIPT = os.path.join(DEMO_DIR, "verify_demo.py")
 BUILD_PLAYER = os.path.join(DEMO_DIR, "build_player.py")
 DISPLAY_NUM = ":99"
+WIDTH = 1280   # canvas: about 120 columns x 33 rows at 15.5 pt, the full main view fits
+HEIGHT = 880
 
 
 def main() -> int:
@@ -26,7 +28,7 @@ def main() -> int:
     print("=================================================================")
     print(f"Target Video: {RAW_VIDEO}")
     print(f"Target GIF:   {GIF_FILE}")
-    print("Display:      Xvfb 1280x720x24 on " + DISPLAY_NUM)
+    print("Display:      Xvfb " + f"{WIDTH}x{HEIGHT}x24 on " + DISPLAY_NUM)
 
     # 1. Clean up stale Xvfb and marker
     subprocess.run(["pkill", "-f", f"Xvfb {DISPLAY_NUM}"], stderr=subprocess.DEVNULL)
@@ -38,7 +40,7 @@ def main() -> int:
     # 2. Launch Xvfb
     print("\n[1/5] Launching isolated Xvfb server...")
     xvfb_proc = subprocess.Popen(
-        ["Xvfb", DISPLAY_NUM, "-screen", "0", "1280x720x24"],
+        ["Xvfb", DISPLAY_NUM, "-screen", "0", f"{WIDTH}x{HEIGHT}x24"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -54,8 +56,8 @@ def main() -> int:
         "--override", "linux_display_server=x11",
         "--override", "hide_window_decorations=yes",
         "--override", "remember_window_size=no",
-        "--override", "initial_window_width=1280",
-        "--override", "initial_window_height=720",
+        "--override", f"initial_window_width={WIDTH}",
+        "--override", f"initial_window_height={HEIGHT}",
         "--override", "window_padding_width=24",
         "--override", "font_family=DejaVu Sans Mono",
         "--override", "font_size=15.5",
@@ -88,7 +90,7 @@ def main() -> int:
         "-f", "x11grab",
         "-draw_mouse", "0",
         "-framerate", "30",
-        "-video_size", "1280x720",
+        "-video_size", f"{WIDTH}x{HEIGHT}",
         "-i", f"{DISPLAY_NUM}.0",
         "-c:v", "libx264",
         "-preset", "fast",
@@ -101,6 +103,9 @@ def main() -> int:
     # Wait for Kitty to complete
     kitty_code = kitty_proc.wait()
     print(f"      Session driver finished with exit code: {kitty_code}")
+
+    marker_file = os.path.join(OUT_DIR, "demo_markers.json")
+    driver_ok = os.path.isfile(marker_file) and '"end"' in open(marker_file, encoding="utf-8").read()
 
     # Allow ffmpeg to capture the final state
     time.sleep(0.3)
@@ -117,6 +122,9 @@ def main() -> int:
     # Terminate Xvfb
     xvfb_proc.terminate()
     xvfb_proc.wait()
+    if not driver_ok:
+        print("[FAIL] The session driver did not finish the storyboard; see out/driver_error.log")
+        return 1
 
     # 5. Export pixel-perfect GIF
     print("[5/5] Generating optimized sharp GIF (stats_mode=diff, dither=none)...")

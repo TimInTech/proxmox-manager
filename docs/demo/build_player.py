@@ -11,6 +11,35 @@ DEMO_DIR = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(DEMO_DIR, "out")
 CAST_FILE = os.path.join(OUT_DIR, "proxmox-manager-demo.cast")
 HTML_FILE = os.path.join(DEMO_DIR, "index.html")
+MARKER_FILE = os.path.join(OUT_DIR, "demo_markers.json")
+
+# (marker written by session_driver.py, chapter label); a chapter starts at its marker
+CHAPTERS = [
+    (None, "Start: Gastinventar"),
+    ("actions", "Aktionsmenü eines Gasts"),
+    ("status", "Status mit Health-Zeile"),
+    ("ip", "IP-Info"),
+    ("health", "Health-Übersicht (h)"),
+    ("maintenance", "Wartung (m)"),
+    ("community", "Helper-Scripts (Community)"),
+    ("cli_list", "Shell: pman --list"),
+    ("cli_check", "Shell: pman --check --dry-run"),
+]
+
+
+def chapter_buttons() -> str:
+    with open(MARKER_FILE, "r", encoding="utf-8") as handle:
+        markers = json.load(handle)
+    buttons = []
+    for name, label in CHAPTERS:
+        start = 0.0 if name is None else max(0.0, markers[name] - 0.4)
+        clock = f"{int(start) // 60}:{int(start) % 60:02d}"
+        buttons.append(
+            f'        <button class="chapter-btn" onclick="seekTo({start:.1f})">\n'
+            f'          <span class="chapter-time">{clock}</span> {label}\n'
+            f'        </button>'
+        )
+    return "\n".join(buttons)
 
 
 def build_player() -> None:
@@ -23,6 +52,9 @@ def build_player() -> None:
 
     # Escape cast content for embedding in JS string safely
     escaped_cast = json.dumps(cast_content)
+    header = json.loads(cast_content.split("\n", 1)[0])
+    cols, rows = header["width"], header["height"]
+    chapter_buttons_html = chapter_buttons()
 
     html = f"""<!DOCTYPE html>
 <html lang="de">
@@ -293,7 +325,7 @@ def build_player() -> None:
           <div class="dot dot-yellow"></div>
           <div class="dot dot-green"></div>
         </div>
-        <div class="window-title">pve-node-01: pman &mdash; 120&times;34</div>
+        <div class="window-title">pve-node-01: pman &mdash; {cols}&times;{rows}</div>
         <div style="width: 40px;"></div>
       </div>
 
@@ -301,30 +333,7 @@ def build_player() -> None:
 
       <div class="chapters">
         <span class="chapters-label">Kapitel:</span>
-        <button class="chapter-btn" onclick="seekTo(0)">
-          <span class="chapter-time">0:00</span> Startansicht
-        </button>
-        <button class="chapter-btn" onclick="seekTo(5.8)">
-          <span class="chapter-time">0:05</span> Health Check (h)
-        </button>
-        <button class="chapter-btn" onclick="seekTo(11.8)">
-          <span class="chapter-time">0:11</span> Hauptmenü
-        </button>
-        <button class="chapter-btn" onclick="seekTo(15.7)">
-          <span class="chapter-time">0:15</span> Wartungsmenü (m)
-        </button>
-        <button class="chapter-btn" onclick="seekTo(17.4)">
-          <span class="chapter-time">0:17</span> Helper-Scripts (Community)
-        </button>
-        <button class="chapter-btn" onclick="seekTo(26.7)">
-          <span class="chapter-time">0:26</span> Bestätigung vor dem Start
-        </button>
-        <button class="chapter-btn" onclick="seekTo(32.3)">
-          <span class="chapter-time">0:32</span> Quellcode ansehen (v)
-        </button>
-        <button class="chapter-btn" onclick="seekTo(39.4)">
-          <span class="chapter-time">0:39</span> Beenden (q)
-        </button>
+{chapter_buttons_html}
       </div>
     </div>
 

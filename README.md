@@ -13,10 +13,12 @@ module adds storage diagnostics and host maintenance.
 
 English · [Deutsch](README.de.md)
 
-![Terminal demo showing guest inventory, health checks and the maintenance interface](docs/demo/out/proxmox-manager-demo.gif)
+![Terminal demo: guest inventory, action menu, health overview and scriptable checks on a real Proxmox VE node](docs/demo/out/proxmox-manager-demo.gif)
 
-Read-only recording: inventory, health, host maintenance and a community-script
-confirmation with source preview. No maintenance changes are executed.
+Read-only recording on a real Proxmox VE node: inventory, guest action menu with
+health status, IP lookup, health overview, the optional maintenance and
+community-script menu, then `pman --list` and `pman --check --dry-run` with its
+exit code. Host and addresses are pseudonymized; no guest or host is changed.
 [Local interactive player](docs/demo/index.html) ·
 [Recording details](docs/demo/README.md). To use the player, open the HTML file
 from a local checkout; GitHub displays its source.
